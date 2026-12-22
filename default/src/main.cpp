@@ -1,117 +1,226 @@
-{%- if comments -%}
-/**
- * Include the Geode headers.
- */
-{% endif -%}
 #include <Geode/Geode.hpp>
-{% if comments %}
-/**
- * Brings cocos2d and all Geode namespaces to the current scope.
- */
-{%- endif %}
+#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
+#include <vector>
+#include <cmath>
+#include <cstdlib>
+
 using namespace geode::prelude;
-{% if comments %}
-/**
- * `$modify` lets you extend and modify GD's classes.
- * To hook a function in Geode, simply $modify the class
- * and write a new function definition with the signature of
- * the function you want to hook.
- *
- * Here we use the overloaded `$modify` macro to set our own class name,
- * so that we can use it for button callbacks.
- *
- * Notice the header being included, you *must* include the header for
- * the class you are modifying, or you will get a compile error.
- *
- * Another way you could do this is like this:
- *
- * struct MyMenuLayer : Modify<MyMenuLayer, MenuLayer> {};
- */
-{%- endif %}
-#include <Geode/modify/MenuLayer.hpp>
-class $modify(MyMenuLayer, MenuLayer) {
-{%- if comments %}
-	/**
-	 * Typically classes in GD are initialized using the `init` function, (though not always!),
-	 * so here we use it to add our own button to the bottom menu.
-	 *
-	 * Note that for all hooks, your signature has to *match exactly*,
-	 * `void init()` would not place a hook!
-	*/
-{%- endif %}
-	bool init() {
-{%- if comments %}
-		/**
-		 * We call the original init function so that the
-		 * original class is properly initialized.
-		 */
-{%- endif %}
-		if (!MenuLayer::init()) {
-			return false;
-		}
-{% if comments %}
-		/**
-		 * You can use methods from the `geode::log` namespace to log messages to the console,
-		 * being useful for debugging and such. See this page for more info about logging:
-		 * https://docs.geode-sdk.org/tutorials/logging
-		*/
-{%- endif %}
-		log::debug("Hello from my MenuLayer::init hook! This layer has {} children.", this->getChildrenCount());
-{% if comments %}
-		/**
-		 * See this page for more info about buttons
-		 * https://docs.geode-sdk.org/tutorials/buttons
-		*/
-{%- endif %}
-		auto myButton = CCMenuItemSpriteExtra::create(
-			CCSprite::createWithSpriteFrameName("GJ_likeBtn_001.png"),
-			this,
-{%- if comments %}
-			/**
-			 * Here we use the name we set earlier for our modify class.
-			*/
-{%- endif %}
-			menu_selector(MyMenuLayer::onMyButton)
-		);
-{% if comments %}
-		/**
-		 * Here we access the `bottom-menu` node by its ID, and add our button to it.
-		 * Node IDs are a Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/nodetree
-		*/
-{%- endif %}
-		auto menu = this->getChildByID("bottom-menu");
-		menu->addChild(myButton);
-{% if comments %}
-		/**
-		 * The `_spr` string literal operator just prefixes the string with
-		 * your mod id followed by a slash. This is good practice for setting your own node ids.
-		*/
-{%- endif %}
-		myButton->setID("my-button"_spr);
-{% if comments %}
-		/**
-		 * We update the layout of the menu to ensure that our button is properly placed.
-		 * This is yet another Geode feature, see this page for more info about it:
-		 * https://docs.geode-sdk.org/tutorials/layouts
-		*/
-{%- endif %}
-		menu->updateLayout();
-{% if comments %}
-		/**
-		 * We return `true` to indicate that the class was properly initialized.
-		 */
-{%- endif %}
-		return true;
-	}
-{% if comments %}
-	/**
-	 * This is the callback function for the button we created earlier.
-	 * The signature for button callbacks must always be the same,
-	 * return type `void` and taking a `CCObject*`.
-	*/
-{%- endif %}
-	void onMyButton(CCObject*) {
-		FLAlertLayer::create("Geode", "Hello from my custom mod!", "OK")->show();
-	}
+
+struct PhysicsPiece {
+    CCSprite* sprite = nullptr;
+    float vx = 0.f;
+    float vy = 0.f;
+    float vrot = 0.f;
+    bool isBlood = false;
+    bool stuck = false;
+};
+
+static std::vector<PhysicsPiece> g_pieces;
+static bool g_deadMode = false;
+static float g_deadTimer = 0.f;
+static float g_deadVx = 0.f;
+static float g_deadVy = 0.f;
+static float g_deadVrot = 0.f;
+static bool g_shipSliced = false;
+
+static void spawnTextureSlice(CCSprite* source, CCPoint worldPos, float scale, ccColor3B color, bool rightHalf) {
+    if (!source || !source->getTexture()) return;
+    auto rect = source->getTextureRect();
+    if (rect.size.width <= 4.f || rect.size.height <= 4.f) return;
+
+    float splitRatio = 0.62f;
+    CCRect keepRect = rect;
+    CCRect dropRect = rect;
+
+    if (rightHalf) {
+        keepRect.size.width = rect.size.width * splitRatio;
+        dropRect.origin.x = rect.origin.x + keepRect.size.width;
+        dropRect.size.width = rect.size.width * (1.f - splitRatio);
+    } else {
+        keepRect.size.height = rect.size.height * splitRatio;
+        dropRect.origin.y = rect.origin.y + keepRect.size.height;
+        dropRect.size.height = rect.size.height * (1.f - splitRatio);
+    }
+
+    source->setTextureRect(keepRect, source->isTextureRectRotated(), keepRect.size);
+
+    auto piece = CCSprite::createWithTexture(source->getTexture(), dropRect, source->isTextureRectRotated());
+    if (!piece) return;
+
+    piece->setColor(color);
+    piece->setScale(scale);
+    piece->setPosition(worldPos);
+    if (source->getParent() && source->getParent()->getParent()) {
+        source->getParent()->getParent()->addChild(piece, 150);
+    }
+
+    PhysicsPiece p;
+    p.sprite = piece;
+    p.vx = -60.f + (std::rand() % 180);
+    p.vy = 180.f + (std::rand() % 160);
+    p.vrot = (std::rand() % 2 == 0 ? 1.f : -1.f) * (320.f + (std::rand() % 300));
+    p.isBlood = false;
+    g_pieces.push_back(p);
+}
+
+static void spawnBloodBath(CCNode* layer, CCPoint pos, int count) {
+    if (!layer) return;
+    for (int i = 0; i < count; ++i) {
+        auto drop = CCSprite::createWithSpriteFrameName("d_circle_01_001.png");
+        if (!drop) continue;
+
+        float sz = 0.08f + (std::rand() % 14) * 0.012f;
+        drop->setScale(sz);
+        drop->setColor({
+            static_cast<GLubyte>(175 + (std::rand() % 80)),
+            static_cast<GLubyte>(5 + (std::rand() % 20)),
+            static_cast<GLubyte>(10 + (std::rand() % 25))
+        });
+        drop->setPosition(pos);
+        layer->addChild(drop, 155);
+
+        float angle = (std::rand() % 360) * 3.14159f / 180.f;
+        float speed = 120.f + (std::rand() % 380);
+
+        PhysicsPiece p;
+        p.sprite = drop;
+        p.vx = std::cos(angle) * speed;
+        p.vy = std::sin(angle) * speed + 160.f;
+        p.vrot = 0.f;
+        p.isBlood = true;
+        g_pieces.push_back(p);
+    }
+}
+
+class $modify(RealisticPlayLayer, PlayLayer) {
+    void resetLevel() {
+        for (auto& p : g_pieces) {
+            if (p.sprite) p.sprite->removeFromParent();
+        }
+        g_pieces.clear();
+        g_deadMode = false;
+        g_deadTimer = 0.f;
+        g_shipSliced = false;
+
+        if (m_player1) {
+            m_player1->setVisible(true);
+            m_player1->setRotation(0.f);
+        }
+        PlayLayer::resetLevel();
+    }
+
+    void destroyPlayer(PlayerObject* player, GameObject* obj) {
+        if (player != m_player1 || g_deadMode) {
+            PlayLayer::destroyPlayer(player, obj);
+            return;
+        }
+
+        g_deadMode = true;
+        g_deadTimer = 1.45f;
+        g_deadVx = -140.f - (std::rand() % 110);
+        g_deadVy = 310.f + (std::rand() % 120);
+        g_deadVrot = 540.f + (std::rand() % 360);
+
+        if (m_objectLayer) {
+            spawnBloodBath(m_objectLayer, player->getPosition(), 42);
+        }
+
+        if (player->m_isShip && player->m_vehicleSprite) {
+            spawnTextureSlice(
+                player->m_vehicleSprite,
+                player->getPosition(),
+                player->getScale(),
+                player->getColor(),
+                true
+            );
+        } else if (player->m_iconSprite) {
+            spawnTextureSlice(
+                player->m_iconSprite,
+                player->getPosition(),
+                player->getScale(),
+                player->getColor(),
+                false
+            );
+        }
+    }
+
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+
+        if (!m_player1 || !m_objectLayer) return;
+        float groundY = 105.f;
+
+        // Проверка чирканья о шипы/пилы (внешний контур больше хитбокса)
+        if (!g_deadMode && !g_shipSliced && m_objects) {
+            CCPoint pPos = m_player1->getPosition();
+            for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
+                if (!obj) continue;
+                if (obj->m_objectType == GameObjectType::Hazard) {
+                    float dist = pPos.getDistance(obj->getPosition());
+                    if (dist < 38.f && dist > 16.f) {
+                        g_shipSliced = true;
+                        CCSprite* target = m_player1->m_isShip ? m_player1->m_vehicleSprite : m_player1->m_iconSprite;
+                        spawnTextureSlice(
+                            target,
+                            pPos,
+                            m_player1->getScale(),
+                            m_player1->getColor(),
+                            true
+                        );
+                        spawnBloodBath(m_objectLayer, pPos, 12);
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Физика разлетающихся обломков и брызг BLOOD IN THE BATH
+        for (auto& p : g_pieces) {
+            if (!p.sprite || p.stuck) continue;
+            p.vy -= 980.f * dt;
+            CCPoint pos = p.sprite->getPosition();
+            pos.x += p.vx * dt;
+            pos.y += p.vy * dt;
+            p.sprite->setRotation(p.sprite->getRotation() + p.vrot * dt);
+
+            if (pos.y <= groundY) {
+                pos.y = groundY;
+                if (p.isBlood) {
+                    p.stuck = true;
+                    p.sprite->setScaleY(p.sprite->getScaleY() * 0.45f);
+                    p.sprite->setScaleX(p.sprite->getScaleX() * 1.4f);
+                } else {
+                    p.vy = -p.vy * 0.48f;
+                    p.vx *= 0.72f;
+                    p.vrot *= 0.65f;
+                    if (std::abs(p.vy) < 35.f) p.stuck = true;
+                }
+            }
+            p.sprite->setPosition(pos);
+        }
+
+        // Реалистичное кувыркание мёртвого персонажа
+        if (g_deadMode) {
+            g_deadTimer -= dt;
+            g_deadVy -= 1150.f * dt;
+            CCPoint pos = m_player1->getPosition();
+            pos.x += g_deadVx * dt;
+            pos.y += g_deadVy * dt;
+            m_player1->setRotation(m_player1->getRotation() + g_deadVrot * dt);
+
+            if (pos.y <= groundY + 12.f) {
+                pos.y = groundY + 12.f;
+                g_deadVy = -g_deadVy * 0.55f;
+                g_deadVx *= 0.75f;
+                g_deadVrot *= 0.6f;
+            }
+            m_player1->setPosition(pos);
+
+            if (g_deadTimer <= 0.f) {
+                g_deadMode = false;
+                PlayLayer::destroyPlayer(m_player1, nullptr);
+            }
+        }
+    }
 };
