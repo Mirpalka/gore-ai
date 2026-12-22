@@ -1,17 +1,12 @@
 {
-	"geode": "{{ geode }}",
+	"geode": "6.1.0",
 	"gd": {
-		"win": "2.2091",
-		"android": "2.2091",
-		"mac": "2.2091",
-		"ios": "2.2091"
+		"win": "2.2091"
 	},
-	"id": "{{ id }}",
-	"name": "{{ name }}",
-	"version": "{{ version }}",
-	"developer": "{{ developer }}",
-	"description": "{{ description }}",
-	"dependencies": {
-		"geode.node-ids": ">=v1.23.3"
-	}
+	"version": "v1.0.0",
+	"id": "mirpalka.realistic-death",
+	"name": "Realistic Death & Slices",
+	"developer": "MirpalkaGD",
+	"description": "Cuts ship/icon texture on near-miss and adds realistic death physics with BLOOD IN THE BATH splashes!",
+	"tags": ["gameplay", "joke"]
 }
