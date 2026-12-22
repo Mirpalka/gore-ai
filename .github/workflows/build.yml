@@ -1,1 +1,21 @@
+name: Build Geode Mod
 
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: default
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Geode
+        uses: geode-sdk/build-geode-mod@v1
+        with:
+          platform: win
